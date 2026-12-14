@@ -125,7 +125,7 @@
     <div id="preview"></div>
     <div id="tHint">Drag to move · pinch to resize and twist</div>
     <div class="empty" id="empty">
-      <div><h1>Compare two images</h1><p id="emptyMsg">Start with the original</p></div>
+      <div><h1>Compare two images</h1><p id="emptyMsg">Pick the original, then the new image (you can select both at once)</p></div>
       <button class="big" id="pickBtn">Choose original</button>
       <button class="big light" id="skipBtn" style="display:none">Skip for now</button>
     </div>
@@ -352,7 +352,7 @@
       mv.disabled = layers.length < 2;
       mv.onclick = e => { e.stopPropagation(); enterMove(l); };
       const rep = document.createElement('button'); rep.className = 'ib'; rep.textContent = 'Replace';
-      rep.onclick = e => { e.stopPropagation(); pending = l; fileInput.value = ''; fileInput.click(); };
+      rep.onclick = e => { e.stopPropagation(); pending = l; fileInput.multiple = false; fileInput.value = ''; fileInput.click(); };
       const del = document.createElement('button'); del.className = 'ib red'; del.textContent = 'Delete';
       del.onclick = e => { e.stopPropagation(); if (confirm('Delete ' + l.name + '?')) remove(l); };
       const lb = document.createElement('div'); lb.className = 'lbtns'; lb.append(mv, rep, del);
@@ -427,8 +427,8 @@
     if (n >= 2) skipSecond = false;
     const showFirst = n === 0, showSecond = n === 1 && !skipSecond;
     $('empty').style.display = (showFirst || showSecond) ? 'flex' : 'none';
-    $('emptyMsg').textContent = showFirst ? 'Start with the original' : 'Now add the new image (the one with the change)';
-    $('pickBtn').textContent = showFirst ? 'Choose original' : 'Choose new image';
+    $('emptyMsg').textContent = showFirst ? 'Pick the original, then the new image (you can select both at once)' : 'Now add the new image (the one with the change)';
+    $('pickBtn').textContent = showFirst ? 'Choose images' : 'Choose new image';
     $('skipBtn').style.display = showSecond ? '' : 'none';
   }
   $('skipBtn').onclick = () => { skipSecond = true; updateEmpty(); };
@@ -741,12 +741,16 @@
     }, 'image/png');
   };
 
-  $('pickBtn').onclick = () => { pending = null; fileInput.value = ''; fileInput.click(); };
-  $('addBtn').onclick = () => { pending = null; fileInput.value = ''; fileInput.click(); };
+  $('pickBtn').onclick = () => { pending = null; fileInput.multiple = layers.length === 0; fileInput.value = ''; fileInput.click(); };
+  $('addBtn').onclick = () => { pending = null; fileInput.multiple = false; fileInput.value = ''; fileInput.click(); };
   fileInput.onchange = async () => {
-    const f = fileInput.files[0]; if (!f) return;
+    const files = [...fileInput.files]; if (!files.length) return;
     const l = pending; pending = null;
-    await loadInto(f, l);
+    if (l) await loadInto(files[0], l);
+    else {                                           // two picked at once: first = original, second = new image
+      const n = layers.length === 0 ? Math.min(2, files.length) : 1;
+      for (let i = 0; i < n; i++) await loadInto(files[i], null);
+    }
     if (!l && layers.length >= 2) closeSheets();
   };
 
