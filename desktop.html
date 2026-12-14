@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layer Compare</title>
+<style>
+  :root { --bg:#1d1d21; --panel:#26262c; --line:#393942; --text:#ececf1; --mute:#9a9aa6; --accent:#ff7a59; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { display:grid; grid-template-columns: 1fr 320px; height:100vh; }
+  @media (max-width: 800px) { .app { grid-template-columns:1fr; grid-template-rows: 55vh 1fr; height:auto; min-height:100vh; } }
+
+  /* stage */
+  .stage { position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; min-height:0;
+    background: repeating-conic-gradient(#2a2a30 0 25%, #222227 0 50%) 0 0/24px 24px; }
+  canvas#view { position:absolute; box-shadow:0 6px 30px rgba(0,0,0,.5); touch-action:none; cursor:none; background:#fff; }
+  .drop { position:absolute; inset:24px; border:2px dashed var(--line); border-radius:16px; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:10px; color:var(--mute); text-align:center; cursor:pointer; }
+  .drop b { color:var(--text); font-size:18px; }
+  .stage.dragover .drop, .stage.dragover { outline:3px solid var(--accent); outline-offset:-3px; }
+  #cursor { position:fixed; pointer-events:none; border:2px solid #fff; border-radius:50%;
+    box-shadow:0 0 0 1px #000, inset 0 0 0 1px #000; display:none; transform:translate(-50%,-50%); z-index:5; }
+
+  /* side panel */
+  .side { background:var(--panel); border-left:1px solid var(--line); overflow-y:auto; padding:14px; display:flex; flex-direction:column; gap:16px; }
+  h2 { margin:0 0 8px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); }
+  button { font:inherit; color:var(--text); background:#34343c; border:1px solid var(--line); border-radius:8px; padding:6px 10px; cursor:pointer; }
+  button:hover { background:#3f3f48; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#1a0f0b; font-weight:600; }
+  button.primary:hover { filter:brightness(1.08); }
+  button.on { background:var(--accent); border-color:var(--accent); color:#1a0f0b; font-weight:600; }
+  button:disabled { opacity:.4; cursor:default; }
+  .row { display:flex; gap:6px; align-items:center; }
+  .row > * { flex:1; }
+
+  /* layers */
+  #layers { display:flex; flex-direction:column; gap:8px; }
+  .layer { border:1px solid var(--line); border-radius:10px; padding:8px; background:#2d2d34; display:grid;
+    grid-template-columns: 22px 54px 1fr; gap:8px; align-items:center; cursor:pointer; }
+  .layer.active { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .layer canvas { width:54px; height:40px; border-radius:4px; background:#444; object-fit:cover; }
+  .layer .name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .layer .meta { grid-column: 1 / -1; display:flex; flex-direction:column; gap:6px; }
+  .layer .btns { display:flex; gap:6px; }
+  .layer .btns button { padding:3px 8px; font-size:12px; flex:1; }
+  .layer .btns button.small { flex:0 0 30px; }
+  .opac { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--mute); }
+  .opac input { flex:1; }
+  input[type=range] { accent-color: var(--accent); width:100%; }
+  label.sl { display:block; font-size:13px; }
+  label.sl span { float:right; color:var(--mute); }
+  .hint { color:var(--mute); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage" id="stage">
+    <canvas id="view" width="10" height="10" hidden></canvas>
+    <div class="drop" id="drop">
+      <b>Drop your images here</b>
+      <div>First the ORIGINAL, then the NEW one (the one with the change).<br>Or click to choose files.</div>
+    </div>
+    <div id="cursor"></div>
+  </div>
+
+  <aside class="side">
+    <section>
+      <h2>Layers</h2>
+      <div id="layers"></div>
+      <div class="row" style="margin-top:8px">
+        <button id="addBtn">+ Add image</button>
+      </div>
+      <p class="hint">Top of the list = top layer. Click a layer to work on it.</p>
+    </section>
+
+    <section>
+      <h2>Brush (works on the selected layer)</h2>
+      <div class="row" style="margin-bottom:10px">
+        <button id="modeErase" class="on">Erase</button>
+        <button id="modeRestore">Paint back</button>
+      </div>
+      <label class="sl">Size <span id="sizeV"></span>
+        <input id="size" type="range" min="4" max="300" value="60"></label>
+      <label class="sl">Softness (edge fade) <span id="softV"></span>
+        <input id="soft" type="range" min="0" max="100" value="70"></label>
+      <label class="sl">Strength <span id="strV"></span>
+        <input id="str" type="range" min="5" max="100" value="100"></label>
+      <div class="row" style="margin-top:10px">
+        <button id="undoBtn">Undo</button>
+        <button id="resetBtn">Reset erasing</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>View &amp; save</h2>
+      <div class="row">
+        <button id="peekBtn">Hold: see original only</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="saveBtn" class="primary">Download PNG</button>
+      </div>
+      <p class="hint">The file is saved exactly as you see it, so set the layer opacity to 100% first if you want the final look.</p>
+    </section>
+  </aside>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" multiple hidden>
+
+<script>
+(() => {
+  const MAX = 4096;               // longest side of the working image
+  const $ = id => document.getElementById(id);
+  const view = $('view'), vctx = view.getContext('2d');
+  const stage = $('stage'), cursorEl = $('cursor');
+  const fileInput = $('fileInput');
+
+  let W = 0, H = 0;
+  let layers = [];                // bottom first
+  let active = null;
+  let mode = 'erase';
+  let peek = false;
+  let nextId = 1;
+  let pendingReplace = null;      // layer being replaced via file picker
+
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+  /* ---------- loading ---------- */
+  async function toBitmap(file) {
+    return createImageBitmap(file);
+  }
+
+  function fitBitmap(bmp) {
+    // draw "cover" so any aspect ratio fills the canvas
+    const c = mk(W, H), x = c.getContext('2d');
+    const s = Math.max(W / bmp.width, H / bmp.height);
+    const dw = bmp.width * s, dh = bmp.height * s;
+    x.drawImage(bmp, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    return c;
+  }
+
+  function copyCanvas(src) {
+    const c = mk(src.width, src.height);
+    c.getContext('2d').drawImage(src, 0, 0);
+    return c;
+  }
+
+  async function addFiles(files) {
+    for (const f of files) {
+      if (!f.type.startsWith('image/')) continue;
+      const bmp = await toBitmap(f);
+      if (!layers.length) {
+        const s = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+        W = Math.round(bmp.width * s); H = Math.round(bmp.height * s);
+        view.width = W; view.height = H;
+      }
+      const canvas = fitBitmap(bmp);
+      const first = layers.length === 0;
+      const layer = {
+        id: nextId++,
+        name: first ? 'Original' : (layers.length === 1 ? 'New' : 'Layer ' + (layers.length + 1)),
+        file: f.name,
+        canvas, src: copyCanvas(canvas),
+        opacity: first ? 1 : 0.5,
+        visible: true, undo: [], thumb: mk(54, 40)
+      };
+      layers.push(layer);
+      active = layer;
+    }
+    refresh();
+  }
+
+  async function replaceLayer(layer, file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    const bmp = await toBitmap(file);
+    layer.canvas.getContext('2d').clearRect(0, 0, W, H);
+    layer.canvas.getContext('2d').drawImage(fitBitmap(bmp), 0, 0);
+    layer.src = copyCanvas(layer.canvas);
+    layer.undo = [];
+    layer.file = file.name;
+    active = layer;
+    refresh();
+  }
+
+  /* ---------- drawing the view ---------- */
+  let raf = 0;
+  function render() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(vctx); }); }
+  function draw(ctx) {
+    ctx.clearRect(0, 0, W, H);
+    if (peek && layers.length) { ctx.globalAlpha = 1; ctx.drawImage(layers[0].canvas, 0, 0); ctx.globalAlpha = 1; return; }
+    for (const l of layers) {
+      if (!l.visible) continue;
+      ctx.globalAlpha = l.opacity;
+      ctx.drawImage(l.canvas, 0, 0);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function fit() {
+    if (!W) return;
+    const pad = 24;
+    const aw = stage.clientWidth - pad * 2, ah = stage.clientHeight - pad * 2;
+    const s = Math.min(aw / W, ah / H);
+    view.style.width = Math.round(W * s) + 'px';
+    view.style.height = Math.round(H * s) + 'px';
+    updateCursorSize();
+  }
+  window.addEventListener('resize', fit);
+
+  /* ---------- layer panel ---------- */
+  function drawThumb(l) {
+    const t = l.thumb.getContext('2d');
+    t.clearRect(0, 0, 54, 40);
+    const s = Math.max(54 / W, 40 / H);
+    t.drawImage(l.canvas, (54 - W * s) / 2, (40 - H * s) / 2, W * s, H * s);
+  }
+
+  function buildList() {
+    const box = $('layers');
+    box.innerHTML = '';
+    [...layers].reverse().forEach(l => {
+      const idx = layers.indexOf(l);
+      const el = document.createElement('div');
+      el.className = 'layer' + (l === active ? ' active' : '');
+      el.onclick = () => { active = l; buildList(); };
+
+      const eye = document.createElement('input');
+      eye.type = 'checkbox'; eye.checked = l.visible; eye.title = 'Show / hide';
+      eye.onclick = e => e.stopPropagation();
+      eye.onchange = () => { l.visible = eye.checked; render(); };
+
+      drawThumb(l);
+      const thumb = l.thumb; thumb.title = l.file || '';
+
+      const name = document.createElement('div');
+      name.className = 'name'; name.textContent = l.name;
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+
+      const op = document.createElement('div');
+      op.className = 'opac';
+      const rng = document.createElement('input');
+      rng.type = 'range'; rng.min = 0; rng.max = 100; rng.value = Math.round(l.opacity * 100);
+      const val = document.createElement('span'); val.textContent = rng.value + '%';
+      rng.onclick = e => e.stopPropagation();
+      rng.oninput = () => { l.opacity = rng.value / 100; val.textContent = rng.value + '%'; render(); };
+      op.append('Opacity', rng, val);
+
+      const btns = document.createElement('div');
+      btns.className = 'btns';
+      const rep = document.createElement('button'); rep.textContent = 'Replace';
+      rep.onclick = e => { e.stopPropagation(); pendingReplace = l; fileInput.value = ''; fileInput.click(); };
+      const del = document.createElement('button'); del.textContent = 'Delete';
+      del.onclick = e => { e.stopPropagation(); if (confirm('Delete "' + l.name + '"?')) removeLayer(l); };
+      const up = document.createElement('button'); up.textContent = '▲'; up.className = 'small'; up.title = 'Move up';
+      up.disabled = idx === layers.length - 1;
+      up.onclick = e => { e.stopPropagation(); swap(idx, idx + 1); };
+      const dn = document.createElement('button'); dn.textContent = '▼'; dn.className = 'small'; dn.title = 'Move down';
+      dn.disabled = idx === 0;
+      dn.onclick = e => { e.stopPropagation(); swap(idx, idx - 1); };
+      btns.append(rep, del, up, dn);
+
+      meta.append(op, btns);
+      el.append(eye, thumb, name, meta);
+      box.append(el);
+    });
+  }
+
+  function swap(a, b) { [layers[a], layers[b]] = [layers[b], layers[a]]; refresh(); }
+
+  function removeLayer(l) {
+    layers = layers.filter(x => x !== l);
+    if (active === l) active = layers[layers.length - 1] || null;
+    if (!layers.length) { W = H = 0; }
+    refresh();
+  }
+
+  function refresh() {
+    const has = layers.length > 0;
+    view.hidden = !has;
+    $('drop').style.display = has ? 'none' : 'flex';
+    buildList();
+    fit();
+    render();
+  }
+
+  /* ---------- brush ---------- */
+  const size = $('size'), soft = $('soft'), str = $('str');
+  function showVals() { $('sizeV').textContent = size.value + ' px'; $('softV').textContent = soft.value + '%'; $('strV').textContent = str.value + '%'; updateCursorSize(); }
+  [size, soft, str].forEach(r => r.addEventListener('input', showVals));
+  showVals();
+
+  function setMode(m) {
+    mode = m;
+    $('modeErase').classList.toggle('on', m === 'erase');
+    $('modeRestore').classList.toggle('on', m === 'restore');
+  }
+  $('modeErase').onclick = () => setMode('erase');
+  $('modeRestore').onclick = () => setMode('restore');
+
+  function scaleToImage() { return W / view.getBoundingClientRect().width; }
+  function updateCursorSize() { const d = +size.value; cursorEl.style.width = cursorEl.style.height = d + 'px'; }
+
+  function gradient(ctx, r, alpha) {
+    const hard = 1 - soft.value / 100;
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, `rgba(0,0,0,${alpha})`);
+    g.addColorStop(Math.min(hard, 0.999), `rgba(0,0,0,${alpha})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    return g;
+  }
+
+  function stamp(layer, x, y) {
+    const r = Math.max(1, (size.value / 2) * scaleToImage());
+    const alpha = str.value / 100;
+    const ctx = layer.canvas.getContext('2d');
+    if (mode === 'erase') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.translate(x, y);
+      ctx.fillStyle = gradient(ctx, r, alpha);
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.restore();
+    } else {
+      const d = Math.ceil(r * 2);
+      const t = mk(d, d), tc = t.getContext('2d');
+      tc.translate(d / 2, d / 2);
+      tc.fillStyle = gradient(tc, r, alpha);
+      tc.fillRect(-d / 2, -d / 2, d, d);
+      tc.setTransform(1, 0, 0, 1, 0, 0);
+      tc.globalCompositeOperation = 'source-in';
+      tc.drawImage(layer.src, x - d / 2, y - d / 2, d, d, 0, 0, d, d);
+      ctx.drawImage(t, x - d / 2, y - d / 2);
+    }
+  }
+
+  function toImage(e) {
+    const rect = view.getBoundingClientRect();
+    return { x: (e.clientX - rect.left) * (W / rect.width), y: (e.clientY - rect.top) * (H / rect.height) };
+  }
+
+  let drawing = false, last = null;
+  view.addEventListener('pointerdown', e => {
+    if (!active || e.button > 0) return;
+    view.setPointerCapture(e.pointerId);
+    drawing = true;
+    active.undo.push(copyCanvas(active.canvas));
+    if (active.undo.length > 10) active.undo.shift();
+    const p = toImage(e);
+    stamp(active, p.x, p.y);
+    last = p; render();
+  });
+  view.addEventListener('pointermove', e => {
+    moveCursor(e);
+    if (!drawing) return;
+    const p = toImage(e);
+    const r = (size.value / 2) * scaleToImage();
+    const step = Math.max(1, r * 0.2);
+    const dx = p.x - last.x, dy = p.y - last.y, dist = Math.hypot(dx, dy);
+    const n = Math.floor(dist / step);
+    for (let i = 1; i <= n; i++) stamp(active, last.x + dx * i / n, last.y + dy * i / n);
+    if (n > 0) last = p;
+    render();
+  });
+  const stop = () => { if (drawing) { drawing = false; if (active) { drawThumb(active); } } };
+  view.addEventListener('pointerup', stop);
+  view.addEventListener('pointercancel', stop);
+  view.addEventListener('pointerenter', e => { cursorEl.style.display = 'block'; moveCursor(e); });
+  view.addEventListener('pointerleave', () => { cursorEl.style.display = 'none'; });
+  function moveCursor(e) { cursorEl.style.left = e.clientX + 'px'; cursorEl.style.top = e.clientY + 'px'; }
+
+  /* ---------- buttons ---------- */
+  function undo() {
+    if (!active || !active.undo.length) return;
+    const snap = active.undo.pop();
+    const c = active.canvas.getContext('2d');
+    c.clearRect(0, 0, W, H); c.drawImage(snap, 0, 0);
+    drawThumb(active); render();
+  }
+  $('undoBtn').onclick = undo;
+  window.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  });
+
+  $('resetBtn').onclick = () => {
+    if (!active) return;
+    active.undo.push(copyCanvas(active.canvas));
+    const c = active.canvas.getContext('2d');
+    c.clearRect(0, 0, W, H); c.drawImage(active.src, 0, 0);
+    drawThumb(active); render();
+  };
+
+  const peekOn = () => { peek = true; render(); }, peekOff = () => { peek = false; render(); };
+  $('peekBtn').addEventListener('pointerdown', peekOn);
+  window.addEventListener('pointerup', peekOff);
+
+  $('saveBtn').onclick = () => {
+    if (!layers.length) return;
+    const out = mk(W, H), x = out.getContext('2d');
+    draw(x);
+    out.toBlob(b => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = 'result.png'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }, 'image/png');
+  };
+
+  /* ---------- file picking & drag/drop ---------- */
+  $('addBtn').onclick = () => { pendingReplace = null; fileInput.value = ''; fileInput.click(); };
+  $('drop').onclick = () => $('addBtn').click();
+  fileInput.onchange = () => {
+    const files = [...fileInput.files];
+    if (pendingReplace) { const l = pendingReplace; pendingReplace = null; replaceLayer(l, files[0]); }
+    else addFiles(files);
+  };
+  ['dragenter', 'dragover'].forEach(t => stage.addEventListener(t, e => { e.preventDefault(); stage.classList.add('dragover'); }));
+  ['dragleave', 'drop'].forEach(t => stage.addEventListener(t, e => { e.preventDefault(); stage.classList.remove('dragover'); }));
+  stage.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
+
+  refresh();
+})();
+</script>
+</body>
+</html>
