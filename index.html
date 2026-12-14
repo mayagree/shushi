@@ -393,18 +393,18 @@
     r.addEventListener('pointerup', hidePreview);
     r.addEventListener('change', hidePreview);
   });
-  const reach = () => 1 + 0.8 * soft.value / 100;                   // the softer, the farther the fade reaches past the size
+  const reach = () => 1 + 1.6 * soft.value / 100;                   // the softer, the farther the fade reaches past the size
   function sizeCursor() { cursorEl.style.width = cursorEl.style.height = Math.round(size.value * reach()) + 'px'; }
   const k = () => W / view.getBoundingClientRect().width;          // screen px -> image px
 
   // alpha falloff from the middle to the edge; the softer the setting, the longer and gentler the tail
   function stops() {
-    const hard = 1 - soft.value / 100;
+    const hard = (1 - soft.value / 100) * 0.45;
     if (hard >= 0.999) return [[0, 1], [0.999, 1], [1, 0]];
     const e4 = Math.exp(-4), out = [];
     for (let i = 0; i <= 16; i++) {
       const t = i / 16, u = Math.max(0, (t - hard) / (1 - hard));
-      out.push([t, (Math.exp(-4 * u * u) - e4) / (1 - e4)]);
+      out.push([t, Math.pow(0.5 * (1 + Math.cos(Math.PI * u)), 1.3)]);
     }
     out[16][1] = 0;
     return out;
