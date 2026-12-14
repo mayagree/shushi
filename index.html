@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Layer Compare</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ffffff">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Layer Compare">
 <style>
   :root { --ink:#111; --mute:#8a8a90; --line:#ececef; --soft:#f4f4f6; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -16,6 +23,11 @@
     box-shadow:0 2px 14px rgba(0,0,0,.12); }
   #cursor { position:fixed; pointer-events:none; border:2px solid #fff; border-radius:50%; display:none;
     box-shadow:0 0 0 1px rgba(0,0,0,.6), inset 0 0 0 1px rgba(0,0,0,.6); transform:translate(-50%,-50%); z-index:5; }
+  #preview { position:absolute; left:50%; top:calc(50% - 90px); transform:translate(-50%,-50%); border-radius:50%; display:none;
+    pointer-events:none; z-index:20; outline:1px dashed rgba(255,255,255,.9); box-shadow:0 0 0 1px rgba(0,0,0,.35); }
+  #tHint { position:absolute; top:10px; left:50%; transform:translateX(-50%); background:#fff; border-radius:999px; padding:6px 14px;
+    font-size:12px; box-shadow:0 2px 10px rgba(0,0,0,.15); display:none; pointer-events:none; white-space:nowrap; }
+  .app.tmode #tHint { display:block; }
 
   /* empty state */
   .empty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; background:#fff; text-align:center; }
@@ -24,13 +36,24 @@
   .big { width:100%; max-width:320px; padding:16px; border-radius:16px; border:0; background:var(--ink); color:#fff; font:inherit; font-weight:600; }
   .big.light { background:var(--soft); color:var(--ink); }
 
-  /* bottom bar */
-  .bar { display:flex; border-top:1px solid var(--line); background:#fff; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); }
+  /* bottom bars */
+  .bar { display:flex; min-height:72px; border-top:1px solid var(--line); background:#fff; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); }
   .bar button { flex:1; border:0; background:none; color:var(--ink); font:inherit; font-size:11px; display:flex; flex-direction:column; align-items:center; gap:3px; padding:6px 0; }
   .bar button:disabled { opacity:.3; }
   .bar button:active:not(:disabled) { background:var(--soft); border-radius:12px; }
   .bar svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
   .bar .pct { height:24px; display:flex; align-items:center; font-size:15px; font-weight:700; }
+  .tbar { display:none; flex-direction:column; align-items:stretch; gap:8px; padding:8px 14px calc(8px + env(safe-area-inset-bottom)); }
+  .app.tmode #bar { display:none; }
+  .app.tmode .tbar { display:flex; }
+  .tgrid { display:grid; grid-template-columns:1fr 1fr; gap:2px 16px; }
+  .tgrid label { font-size:11px; color:var(--mute); }
+  .tgrid input[type=range] { height:26px; display:block; }
+  .trow { display:flex; gap:10px; }
+  .tbar #tReset, .tbar #tDone { flex:1; flex-direction:row; justify-content:center; gap:8px; height:44px; border-radius:14px; font-size:14px; font-weight:600; padding:0; }
+  .tbar #tReset { background:var(--soft); }
+  .tbar #tDone { background:var(--ink); color:#fff; }
+  .tbar #tDone:active:not(:disabled) { background:#333; }
 
   /* sheets */
   .sheet { position:fixed; left:0; right:0; bottom:0; background:#fff; border-radius:22px 22px 0 0; box-shadow:0 -6px 30px rgba(0,0,0,.18);
@@ -39,21 +62,27 @@
   .sheet .grab { width:40px; height:4px; background:#d6d6da; border-radius:2px; margin:0 auto 12px; }
   .sheet h3 { margin:0 0 10px; font-size:16px; }
   .scrim { position:fixed; inset:0; background:rgba(0,0,0,.25); opacity:0; pointer-events:none; transition:opacity .2s; z-index:9; }
-  .scrim.open.clear { opacity:0; }
-  #preview { position:absolute; left:50%; top:calc(50% - 90px); transform:translate(-50%,-50%); border-radius:50%; display:none; pointer-events:none; z-index:20; outline:1px dashed rgba(255,255,255,.9); box-shadow:0 0 0 1px rgba(0,0,0,.35); }
   .scrim.open { opacity:1; pointer-events:auto; }
+  .scrim.open.clear { opacity:0; }
 
-  .layer { display:flex; align-items:center; gap:6px; padding:6px; border-radius:14px; border:1.5px solid transparent; }
-  .layer .ib { padding:0 8px; min-width:36px; font-size:12px; }
-  .layer canvas { width:44px !important; height:34px !important; }
-  .layer .name { font-size:14px; }
+  .tools { display:flex; gap:8px; margin-bottom:10px; }
+  .tool { flex:1; display:flex; align-items:center; justify-content:center; gap:8px; border:0; background:var(--soft); color:var(--ink);
+    border-radius:14px; height:46px; font:inherit; font-weight:600; font-size:14px; }
+  .tool:disabled { opacity:.35; }
+  .tool svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+
+  .layer { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px; margin-bottom:6px; border-radius:14px; border:1.5px solid transparent; }
+  .lbtns { flex:1 1 100%; display:flex; gap:6px; }
+  .lbtns .ib { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; font-size:13px; }
+  .lbtns .ib svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
   .layer.active { border-color:var(--ink); }
-  .layer canvas { width:56px; height:42px; border-radius:8px; background:var(--soft); flex:none; }
-  .layer .name { flex:1; font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .layer canvas { width:44px; height:34px; border-radius:8px; background:var(--soft); flex:none; }
+  .layer .name { flex:1; font-weight:600; font-size:14px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .layer .name small { display:block; color:var(--mute); font-weight:400; font-size:12px; }
-  .ib { border:0; background:var(--soft); color:var(--ink); border-radius:12px; height:40px; min-width:40px; padding:0 12px; font:inherit; font-size:13px; }
+  .ib { border:0; background:var(--soft); color:var(--ink); border-radius:12px; height:40px; min-width:36px; padding:0 8px; font:inherit; font-size:12px; }
   .ib.eye svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
   .ib.off { opacity:.35; }
+  .ib:disabled { opacity:.35; }
   .ib.red { color:#c0392b; }
   .addrow { margin-top:6px; }
   label.sl { display:block; margin-bottom:14px; }
@@ -62,14 +91,16 @@
 </style>
 </head>
 <body>
-<div class="app">
+<div class="app" id="app">
   <div class="stage" id="stage">
     <canvas id="view" hidden></canvas>
     <div id="cursor"></div>
     <div id="preview"></div>
+    <div id="tHint">Drag to move · pinch to resize and twist</div>
     <div class="empty" id="empty">
       <div><h1>Compare two images</h1><p id="emptyMsg">Start with the original</p></div>
       <button class="big" id="pickBtn">Choose original</button>
+      <button class="big light" id="skipBtn" style="display:none">Skip for now</button>
     </div>
   </div>
 
@@ -81,6 +112,19 @@
     <button id="undoBtn"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>Undo</button>
     <button id="saveBtn"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Save</button>
   </div>
+
+  <div class="bar tbar" id="tbar">
+    <div class="tgrid">
+      <label>Left / right <input id="tX" type="range" min="-100" max="100" step="0.1" value="0"></label>
+      <label>Up / down <input id="tY" type="range" min="-100" max="100" step="0.1" value="0"></label>
+      <label>Size <input id="tScale" type="range" min="10" max="400" value="100"></label>
+      <label>Tilt <input id="tTilt" type="range" min="-45" max="45" step="0.1" value="0"></label>
+    </div>
+    <div class="trow">
+      <button id="tReset"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reset</button>
+      <button id="tDone"><svg viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></svg>Done</button>
+    </div>
+  </div>
 </div>
 
 <div class="scrim" id="scrim"></div>
@@ -88,6 +132,9 @@
 <div class="sheet" id="layersSheet">
   <div class="grab"></div>
   <h3>Layers</h3>
+  <div class="tools">
+    <button class="tool" id="swapBtn"><svg viewBox="0 0 24 24"><path d="M7 20V4"/><path d="m3 8 4-4 4 4"/><path d="M17 4v16"/><path d="m13 16 4 4 4-4"/></svg>Swap order</button>
+  </div>
   <div id="layerList"></div>
   <div class="addrow"><button class="big light" id="addBtn">+ Add image</button></div>
 </div>
@@ -104,52 +151,99 @@
 
 <script>
 (() => {
-  const MAX = 3072;
+  const MAXPX = 16000000, TILE = 256, HIST_MAX = 400;   // MAXPX: only a safety limit for what phone browsers can hold
   const $ = id => document.getElementById(id);
   const view = $('view'), vctx = view.getContext('2d');
-  const stage = $('stage'), cursorEl = $('cursor'), fileInput = $('fileInput');
+  const stage = $('stage'), cursorEl = $('cursor'), fileInput = $('fileInput'), app = $('app');
 
-  let peek = false, W = 0, H = 0, layers = [], active = null, mode = 'erase', nextId = 1, pending = null;
+  let W = 0, H = 0, layers = [], active = null, mode = 'erase', nextId = 1, pending = null;
+  let peek = false, tmode = false, skipSecond = false, mover = null;
+  const hist = [];                                  // every edit, newest last; each item is an undo function
   const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
   const copy = s => { const c = mk(s.width, s.height); c.getContext('2d').drawImage(s, 0, 0); return c; };
+  const ident = () => ({ x: 0, y: 0, s: 1, r: 0 });
+  const top = () => layers.length > 1 ? layers[layers.length - 1] : null;
+
+  /* ---------- history ---------- */
+  function push(undoFn) { hist.push(undoFn); if (hist.length > HIST_MAX) hist.shift(); updateBar(); }
+  function undo() {
+    const fn = hist.pop(); if (!fn) return;
+    fn(); refresh();
+  }
+  function snap() {
+    return { layers: layers.slice(), active, W, H,
+      st: layers.map(l => ({ l, name: l.name, canvas: l.canvas, src: l.src, opacity: l.opacity, visible: l.visible, t: { ...l.t } })) };
+  }
+  function restore(s) {
+    layers = s.layers.slice(); active = s.active; W = s.W; H = s.H;
+    if (W) { view.width = W; view.height = H; }
+    s.st.forEach(o => Object.assign(o.l, { name: o.name, canvas: o.canvas, src: o.src, opacity: o.opacity, visible: o.visible, t: { ...o.t } }));
+  }
+  function structural(mutate) {            // run a change and remember how to go back
+    const before = snap(); mutate(); push(() => restore(before));
+  }
 
   /* ---------- loading ---------- */
+  // an image fills the whole canvas, centered (extra edges are cropped; same size = exact 1:1 copy, no resampling)
   function fitBitmap(b) {
     const c = mk(W, H), x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
     const s = Math.max(W / b.width, H / b.height), dw = b.width * s, dh = b.height * s;
     x.drawImage(b, (W - dw) / 2, (H - dh) / 2, dw, dh);
     return c;
   }
+  function nativeSize(b) {
+    const s = Math.min(1, Math.sqrt(MAXPX / (b.width * b.height)));
+    return { w: Math.round(b.width * s), h: Math.round(b.height * s) };
+  }
+  // a larger image arrived: grow the canvas and carry the existing layers over
+  function resizeAll(nw, nh) {
+    const f = Math.max(nw / W, nh / H);
+    const re = c => {
+      const o = mk(nw, nh), x = o.getContext('2d'); x.imageSmoothingQuality = 'high';
+      const dw = W * f, dh = H * f; x.drawImage(c, (nw - dw) / 2, (nh - dh) / 2, dw, dh); return o;
+    };
+    layers.forEach(l => { l.canvas = re(l.canvas); l.src = re(l.src); l.t.x *= f; l.t.y *= f; });
+    W = nw; H = nh; view.width = W; view.height = H;
+  }
   async function loadInto(file, layer) {
     const bmp = await createImageBitmap(file);
-    if (!layers.length) {
-      const s = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
-      W = Math.round(bmp.width * s); H = Math.round(bmp.height * s);
-      view.width = W; view.height = H;
-    }
-    const canvas = fitBitmap(bmp);
-    if (layer) {                       // replace
-      layer.canvas.getContext('2d').clearRect(0, 0, W, H);
-      layer.canvas.getContext('2d').drawImage(canvas, 0, 0);
-      layer.src = copy(canvas); layer.undo = [];
-      active = layer;
-    } else {
-      const first = !layers.length;
-      const l = { id: nextId++, name: first ? 'Original' : 'New image', canvas, src: copy(canvas),
-        opacity: first ? 1 : 0.5, visible: true, undo: [], thumb: mk(56, 42) };
-      layers.push(l); active = l;
-    }
+    structural(() => {
+      const n = nativeSize(bmp);
+      if (!layers.length || (layer && layers.length === 1)) { W = n.w; H = n.h; view.width = W; view.height = H; }
+      else if (n.w * n.h > W * H) resizeAll(n.w, n.h);
+      const canvas = fitBitmap(bmp);
+      if (layer) {                                   // replace: fresh pixels, back to aligned
+        layer.canvas = canvas; layer.src = copy(canvas); layer.t = ident(); active = layer;
+      } else {
+        const first = !layers.length;
+        const l = { id: nextId++, name: first ? 'Original' : 'New image', canvas, src: copy(canvas),
+          opacity: first ? 1 : 0.5, visible: true, t: ident(), thumb: mk(56, 42) };
+        layers.push(l); active = l;
+      }
+    });
     refresh();
   }
 
   /* ---------- render ---------- */
   let raf = 0;
   function render() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(vctx); }); }
+  function drawLayer(ctx, l, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(W / 2 + l.t.x, H / 2 + l.t.y); ctx.rotate(l.t.r); ctx.scale(l.t.s, l.t.s); ctx.translate(-W / 2, -H / 2);
+    ctx.drawImage(l.canvas, 0, 0);
+    ctx.restore();
+  }
   function draw(ctx) {
     ctx.clearRect(0, 0, W, H);
-    if (peek && layers.length) { ctx.drawImage(layers[0].canvas, 0, 0); return; }
-    for (const l of layers) { if (!l.visible) continue; ctx.globalAlpha = l.opacity; ctx.drawImage(l.canvas, 0, 0); }
-    ctx.globalAlpha = 1;
+    if (peek && layers.length) { drawLayer(ctx, layers[0], 1); return; }
+    if (tmode && mover) {                            // while moving: the other image fully, the moved one half see-through on top
+      for (const l of layers) if (l !== mover && l.visible) drawLayer(ctx, l, 1);
+      drawLayer(ctx, mover, 0.5);
+      return;
+    }
+    for (const l of layers) if (l.visible) drawLayer(ctx, l, l.opacity);
   }
   function fit() {
     if (!W) return;
@@ -162,7 +256,7 @@
   /* ---------- sheets ---------- */
   const scrim = $('scrim');
   function openSheet(id) { closeSheets(); $(id).classList.add('open'); scrim.classList.add('open'); }
-  function closeSheets() { document.querySelectorAll('.sheet').forEach(s => s.classList.remove('open')); scrim.classList.remove('open'); }
+  function closeSheets() { document.querySelectorAll('.sheet').forEach(s => s.classList.remove('open')); scrim.classList.remove('open', 'clear'); }
   scrim.onclick = closeSheets;
   $('layersBtn').onclick = () => openSheet('layersSheet');
   $('sizeBtn').onclick = () => openSheet('sizeSheet');
@@ -187,49 +281,71 @@
       const eye = document.createElement('button'); eye.className = 'ib eye' + (l.visible ? '' : ' off');
       eye.innerHTML = l.visible ? EYE_ON : EYE_OFF;
       eye.onclick = e => { e.stopPropagation(); l.visible = !l.visible; buildList(); render(); };
+      const mv = document.createElement('button'); mv.className = 'ib';
+      mv.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>Move';
+      mv.disabled = layers.length < 2;
+      mv.onclick = e => { e.stopPropagation(); enterMove(l); };
       const rep = document.createElement('button'); rep.className = 'ib'; rep.textContent = 'Replace';
       rep.onclick = e => { e.stopPropagation(); pending = l; fileInput.value = ''; fileInput.click(); };
       const del = document.createElement('button'); del.className = 'ib red'; del.textContent = 'Delete';
       del.onclick = e => { e.stopPropagation(); if (confirm('Delete ' + l.name + '?')) remove(l); };
-      row.append(thumb ? l.thumb : '', nm, eye, rep, del);
+      const lb = document.createElement('div'); lb.className = 'lbtns'; lb.append(mv, rep, del);
+      row.append(l.thumb, nm, eye, lb);
       box.append(row);
     });
     $('addBtn').style.display = layers.length >= 2 ? 'none' : '';
+    $('swapBtn').disabled = layers.length < 2;
   }
   function remove(l) {
-    layers = layers.filter(x => x !== l);
-    if (active === l) active = layers[layers.length - 1] || null;
-    if (!layers.length) { W = H = 0; closeSheets(); }
+    structural(() => {
+      layers = layers.filter(x => x !== l);
+      if (active === l) active = layers[layers.length - 1] || null;
+      if (!layers.length) { W = H = 0; }
+    });
+    if (!layers.length) closeSheets();
     refresh();
   }
 
+  /* swap which image is on top (the see-through setting stays with the top position) */
+  $('swapBtn').onclick = () => {
+    if (layers.length < 2) return;
+    structural(() => {
+      const a = layers[0], b = layers[1];
+      layers[0] = b; layers[1] = a;
+      const o = a.opacity; a.opacity = b.opacity; b.opacity = o;
+    });
+    refresh();
+  };
+
   /* ---------- toolbar state ---------- */
-  function topLayer() { return layers.length > 1 ? layers[layers.length - 1] : null; }
   function updateBar() {
-    const t = topLayer();
+    const t = top();
     $('opBtn').disabled = !t;
     $('opLabel').textContent = t ? Math.round(t.opacity * 100) + '%' : '100%';
     $('opSub').textContent = t ? (t.opacity >= 1 ? 'Full' : (t.opacity > 0 ? 'See through' : 'Hidden')) : 'Add 2nd image';
     const has = layers.length > 0;
-    ['modeBtn', 'sizeBtn', 'undoBtn', 'saveBtn'].forEach(id => $(id).disabled = !has);
-    $('layersBtn').disabled = false;
+    ['modeBtn', 'sizeBtn', 'saveBtn'].forEach(id => $(id).disabled = !has);
+    $('undoBtn').disabled = !hist.length;
     $('modeIcon').innerHTML = mode === 'erase'
       ? '<path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21H7Z"/><path d="M8 11l7 7"/>'
       : '<path d="M20 4a3 3 0 0 0-4 0L8 12l4 4 8-8a3 3 0 0 0 0-4Z"/><path d="M8 12c-3 0-4 2-4 4 0 2-1 3-2 4 4 1 8 0 10-4"/>';
     $('modeLabel').textContent = mode === 'erase' ? 'Erase' : 'Brush';
   }
-  // tap = cycle 100 / 50 / 0, hold = peek at the original while pressed
+  $('modeBtn').onclick = () => { mode = mode === 'erase' ? 'restore' : 'erase'; updateBar(); };
+  $('undoBtn').onclick = undo;
+
+  // opacity button: tap = cycle 100 / 50 / 0, hold = peek at the original while pressed
   (() => {
     const b = $('opBtn'); let timer = 0, held = false;
     b.addEventListener('pointerdown', () => {
       held = false; clearTimeout(timer);
-      timer = setTimeout(() => { if (topLayer()) { held = true; peek = true; render(); } }, 350);
+      timer = setTimeout(() => { if (top()) { held = true; peek = true; render(); } }, 350);
     });
     const end = cancel => {
       clearTimeout(timer);
       if (held) { held = false; peek = false; render(); return; }
       if (cancel) return;
-      const t = topLayer(); if (!t) return;
+      const t = top(); if (!t) return;
       t.opacity = t.opacity >= 1 ? 0.5 : (t.opacity > 0 ? 0 : 1); updateBar(); render();
     };
     b.addEventListener('pointerup', () => end(false));
@@ -238,93 +354,237 @@
     b.addEventListener('contextmenu', e => e.preventDefault());
     b.style.userSelect = b.style.webkitUserSelect = 'none'; b.style.webkitTouchCallout = 'none';
   })();
-  $('modeBtn').onclick = () => { mode = mode === 'erase' ? 'restore' : 'erase'; updateBar(); };
+
+  /* ---------- empty / first-run screen ---------- */
+  function updateEmpty() {
+    const n = layers.length;
+    if (n >= 2) skipSecond = false;
+    const showFirst = n === 0, showSecond = n === 1 && !skipSecond;
+    $('empty').style.display = (showFirst || showSecond) ? 'flex' : 'none';
+    $('emptyMsg').textContent = showFirst ? 'Start with the original' : 'Now add the new image (the one with the change)';
+    $('pickBtn').textContent = showFirst ? 'Choose original' : 'Choose new image';
+    $('skipBtn').style.display = showSecond ? '' : 'none';
+  }
+  $('skipBtn').onclick = () => { skipSecond = true; updateEmpty(); };
 
   function refresh() {
     const has = layers.length > 0;
     view.hidden = !has;
-    $('empty').style.display = has ? 'none' : 'flex';
-    $('emptyMsg').textContent = 'Start with the original';
-    $('pickBtn').textContent = 'Choose original';
-    buildList(); updateBar(); fit(); render();
+    if (!has) skipSecond = false;
+    if (tmode && layers.length < 2) exitMove();
+    updateEmpty(); buildList(); updateBar(); fit(); render();
   }
 
   /* ---------- brush ---------- */
   const size = $('size'), soft = $('soft'), prev = $('preview');
   function vals() { $('sizeV').textContent = size.value; $('softV').textContent = soft.value + '%'; sizeCursor(); }
-  [size, soft].forEach(r => {
-    r.addEventListener('input', showPreview);
-    r.addEventListener('pointerup', hidePreview);
-    r.addEventListener('change', hidePreview);
-  });
   let prevTimer = 0;
   function showPreview() {
-    const d = +size.value, hard = Math.round((1 - soft.value / 100) * 100);
+    const d = Math.round(size.value * reach());
     prev.style.width = prev.style.height = d + 'px';
-    prev.style.background = `radial-gradient(circle closest-side, rgba(20,20,20,.85) ${hard}%, rgba(20,20,20,0) 100%)`;
+    prev.style.background = 'radial-gradient(circle closest-side,' +
+      stops().map(([t, a]) => `rgba(20,20,20,${(a * .85).toFixed(3)}) ${(t * 100).toFixed(1)}%`).join(',') + ')';
     prev.style.display = 'block'; scrim.classList.add('clear');
     clearTimeout(prevTimer); prevTimer = setTimeout(hidePreview, 1500);
   }
   function hidePreview() { clearTimeout(prevTimer); prev.style.display = 'none'; scrim.classList.remove('clear'); }
-  function sizeCursor() { cursorEl.style.width = cursorEl.style.height = size.value + 'px'; }
-  const k = () => W / view.getBoundingClientRect().width;
+  [size, soft].forEach(r => {
+    r.addEventListener('input', () => { vals(); showPreview(); });
+    r.addEventListener('pointerup', hidePreview);
+    r.addEventListener('change', hidePreview);
+  });
+  const reach = () => 1 + 0.8 * soft.value / 100;                   // the softer, the farther the fade reaches past the size
+  function sizeCursor() { cursorEl.style.width = cursorEl.style.height = Math.round(size.value * reach()) + 'px'; }
+  const k = () => W / view.getBoundingClientRect().width;          // screen px -> image px
 
-  function grad(ctx, r, a) {
-    const hard = 1 - soft.value / 100, g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
-    g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(Math.min(hard, .999), `rgba(0,0,0,${a})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+  // alpha falloff from the middle to the edge; the softer the setting, the longer and gentler the tail
+  function stops() {
+    const hard = 1 - soft.value / 100;
+    if (hard >= 0.999) return [[0, 1], [0.999, 1], [1, 0]];
+    const e4 = Math.exp(-4), out = [];
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16, u = Math.max(0, (t - hard) / (1 - hard));
+      out.push([t, (Math.exp(-4 * u * u) - e4) / (1 - e4)]);
+    }
+    out[16][1] = 0;
+    return out;
+  }
+  function grad(ctx, r) {
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    stops().forEach(([t, a]) => g.addColorStop(t, `rgba(0,0,0,${a.toFixed(4)})`));
     return g;
   }
-  function stamp(l, x, y) {
-    const r = Math.max(1, size.value / 2 * k()), a = 1, ctx = l.canvas.getContext('2d');
+  // save only the tiles a stroke touches, once, before they change (keeps history small)
+  function saveTiles(entry, l, x, y, r) {
+    const x0 = Math.max(0, Math.floor((x - r) / TILE)), x1 = Math.min(Math.floor((W - 1) / TILE), Math.floor((x + r) / TILE));
+    const y0 = Math.max(0, Math.floor((y - r) / TILE)), y1 = Math.min(Math.floor((H - 1) / TILE), Math.floor((y + r) / TILE));
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      const key = tx + ',' + ty;
+      if (entry.tiles.has(key)) continue;
+      const sx = tx * TILE, sy = ty * TILE, w = Math.min(TILE, W - sx), h = Math.min(TILE, H - sy);
+      const c = mk(w, h); c.getContext('2d').drawImage(l.canvas, sx, sy, w, h, 0, 0, w, h);
+      entry.tiles.set(key, { sx, sy, c });
+    }
+  }
+  function stamp(l, x, y, entry) {
+    const r = Math.max(1, size.value / 2 * reach() * k() / l.t.s), ctx = l.canvas.getContext('2d');
+    saveTiles(entry, l, x, y, r);
     if (mode === 'erase') {
       ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.translate(x, y);
-      ctx.fillStyle = grad(ctx, r, a); ctx.fillRect(-r, -r, r * 2, r * 2); ctx.restore();
+      ctx.fillStyle = grad(ctx, r); ctx.fillRect(-r, -r, r * 2, r * 2); ctx.restore();
     } else {
       const d = Math.ceil(r * 2), t = mk(d, d), tc = t.getContext('2d');
-      tc.translate(d / 2, d / 2); tc.fillStyle = grad(tc, r, a); tc.fillRect(-d / 2, -d / 2, d, d);
+      tc.translate(d / 2, d / 2); tc.fillStyle = grad(tc, r); tc.fillRect(-d / 2, -d / 2, d, d);
       tc.setTransform(1, 0, 0, 1, 0, 0); tc.globalCompositeOperation = 'source-in';
       tc.drawImage(l.src, x - d / 2, y - d / 2, d, d, 0, 0, d, d);
       ctx.drawImage(t, x - d / 2, y - d / 2);
     }
   }
-  const pt = e => { const r = view.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height }; };
+  // screen point -> image-space point -> the layer's own pixels (undoing its move/size)
+  const toImg = (cx, cy) => { const r = view.getBoundingClientRect(); return { x: (cx - r.left) * W / r.width, y: (cy - r.top) * H / r.height }; };
+  const toLayer = (l, cx, cy) => {
+    const p = toImg(cx, cy), t = l.t, dx = p.x - W / 2 - t.x, dy = p.y - H / 2 - t.y, c = Math.cos(-t.r), sn = Math.sin(-t.r);
+    return { x: W / 2 + (dx * c - dy * sn) / t.s, y: H / 2 + (dx * sn + dy * c) / t.s };
+  };
   const moveCur = e => { cursorEl.style.left = e.clientX + 'px'; cursorEl.style.top = e.clientY + 'px'; };
 
-  let drawing = false, last = null;
+  /* ---------- pointer handling: brush or move/resize ---------- */
+  const ptrs = new Map();
+  let drawing = false, last = null, stroke = null;      // brush state
+  let g = null, gBefore = null;                         // move/resize gesture state
+
+  function baseline() {
+    const t = mover.t;
+    g = { x: t.x, y: t.y, s: t.s, r: t.r, pts: [...ptrs.values()].map(p => ({ ...p })) };
+  }
+  const clampS = s => Math.min(4, Math.max(0.1, s));
+  function xfMove() {
+    const t = mover.t, pts = [...ptrs.values()];
+    if (pts.length === 1) {
+      t.x = g.x + (pts[0].x - g.pts[0].x) * k();
+      t.y = g.y + (pts[0].y - g.pts[0].y) * k();
+    } else if (pts.length >= 2 && g.pts.length >= 2) {
+      const d0 = Math.hypot(g.pts[0].x - g.pts[1].x, g.pts[0].y - g.pts[1].y) || 1;
+      const d1 = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const s = clampS(g.s * d1 / d0);
+      const m0 = toImg((g.pts[0].x + g.pts[1].x) / 2, (g.pts[0].y + g.pts[1].y) / 2);
+      const m1 = toImg((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+      let r = g.r + (Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) - Math.atan2(g.pts[1].y - g.pts[0].y, g.pts[1].x - g.pts[0].x));
+      while (r > Math.PI) r -= 2 * Math.PI; while (r < -Math.PI) r += 2 * Math.PI;
+      const dx = m0.x - W / 2 - g.x, dy = m0.y - H / 2 - g.y, c0 = Math.cos(-g.r), s0 = Math.sin(-g.r);
+      const ux = (dx * c0 - dy * s0) / g.s, uy = (dx * s0 + dy * c0) / g.s;     // point under the fingers, in layer units
+      const c1 = Math.cos(r), s1 = Math.sin(r);
+      t.s = s; t.r = r; t.x = m1.x - W / 2 - (ux * c1 - uy * s1) * s; t.y = m1.y - H / 2 - (ux * s1 + uy * c1) * s;
+    }
+    syncScale(); render();
+  }
+
   view.addEventListener('pointerdown', e => {
-    if (!active) return;
+    if (!layers.length) return;
     view.setPointerCapture(e.pointerId);
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (tmode) {
+      const T = mover.t;
+      if (ptrs.size === 1) gBefore = { layer: mover, t: { ...T } };
+      baseline(); return;
+    }
+    if (!active || ptrs.size > 1) return;
     drawing = true; cursorEl.style.display = 'block'; moveCur(e);
-    active.undo.push(copy(active.canvas)); if (active.undo.length > 8) active.undo.shift();
-    last = pt(e); stamp(active, last.x, last.y); render();
+    stroke = { layer: active, tiles: new Map() };
+    last = toLayer(active, e.clientX, e.clientY);
+    stamp(active, last.x, last.y, stroke); render();
   });
   view.addEventListener('pointermove', e => {
+    if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (tmode) { if (g && ptrs.size) xfMove(); return; }
     moveCur(e);
     if (!drawing) return;
-    const p = pt(e), step = Math.max(1, size.value / 2 * k() * .2);
+    const p = toLayer(active, e.clientX, e.clientY), step = Math.max(1, size.value / 2 * k() / active.t.s * .2);
     const dx = p.x - last.x, dy = p.y - last.y, n = Math.floor(Math.hypot(dx, dy) / step);
-    for (let i = 1; i <= n; i++) stamp(active, last.x + dx * i / n, last.y + dy * i / n);
+    for (let i = 1; i <= n; i++) stamp(active, last.x + dx * i / n, last.y + dy * i / n, stroke);
     if (n > 0) last = p;
     render();
   });
-  const stop = () => { if (!drawing) return; drawing = false; cursorEl.style.display = 'none'; if (active) { thumb(active); } };
-  view.addEventListener('pointerup', stop); view.addEventListener('pointercancel', stop);
-  view.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { cursorEl.style.display = 'block'; moveCur(e); } });
-  view.addEventListener('pointerleave', e => { if (!drawing) cursorEl.style.display = 'none'; });
+  function pointerEnd(e) {
+    ptrs.delete(e.pointerId);
+    if (tmode) {
+      if (ptrs.size) baseline();
+      else if (gBefore) {
+        const t = gBefore.layer.t, b = gBefore.t;
+        if (t.x !== b.x || t.y !== b.y || t.s !== b.s || t.r !== b.r) { const L = gBefore.layer; push(() => { L.t = b; }); }
+        gBefore = null; g = null;
+      }
+      return;
+    }
+    if (!drawing) return;
+    drawing = false; cursorEl.style.display = 'none';
+    const s = stroke; stroke = null;
+    if (s && s.tiles.size) {
+      thumb(s.layer);
+      push(() => {
+        const c = s.layer.canvas.getContext('2d');
+        s.tiles.forEach(t => { c.clearRect(t.sx, t.sy, t.c.width, t.c.height); c.drawImage(t.c, t.sx, t.sy); });
+        thumb(s.layer);
+      });
+    }
+  }
+  view.addEventListener('pointerup', pointerEnd);
+  view.addEventListener('pointercancel', pointerEnd);
+  view.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !tmode) { cursorEl.style.display = 'block'; moveCur(e); } });
+  view.addEventListener('pointerleave', () => { if (!drawing) cursorEl.style.display = 'none'; });
+
+  /* ---------- move & resize mode ---------- */
+  function syncScale() {
+    const L = mover; if (!L) return;
+    $('tScale').value = Math.round(L.t.s * 100); $('tTilt').value = (L.t.r * 180 / Math.PI).toFixed(1);
+    $('tX').value = (L.t.x / W * 100).toFixed(1); $('tY').value = (L.t.y / H * 100).toFixed(1);
+  }
+  function enterMove(layer) {
+    if (layers.length < 2 || !layer) return;
+    mover = layer; closeSheets(); tmode = true; app.classList.add('tmode');
+    cursorEl.style.display = 'none'; syncScale(); fit(); render();
+  }
+  function exitMove() {
+    tmode = false; mover = null; g = null; gBefore = null; ptrs.clear(); app.classList.remove('tmode'); fit(); updateBar(); render();
+  }
+  $('tDone').onclick = exitMove;
+  $('tReset').onclick = () => {                       // works any time, even after an earlier Done
+    const L = mover; if (!L) return;
+    const b = { ...L.t };
+    if (b.x === 0 && b.y === 0 && b.s === 1 && b.r === 0) return;
+    L.t = ident(); push(() => { L.t = b; });
+    syncScale(); render();
+  };
+  const setters = {
+    tX: (t, v) => { t.x = v / 100 * W; }, tY: (t, v) => { t.y = v / 100 * H; },
+    tScale: (t, v) => { t.s = clampS(v / 100); }, tTilt: (t, v) => { t.r = v * Math.PI / 180; }
+  };
+  let sBefore = null;
+  Object.keys(setters).forEach(id => {
+    const el = $(id);
+    el.addEventListener('input', () => {
+      const L = mover; if (!L) return;
+      if (!sBefore) sBefore = { layer: L, t: { ...L.t } };
+      setters[id](L.t, +el.value); render();
+    });
+    el.addEventListener('change', () => {
+      if (!sBefore) return;
+      const { layer, t: b } = sBefore; sBefore = null;
+      const t = layer.t;
+      if (t.x !== b.x || t.y !== b.y || t.s !== b.s || t.r !== b.r) push(() => { layer.t = b; });
+    });
+  });
 
   /* ---------- actions ---------- */
-  $('undoBtn').onclick = () => {
-    if (!active || !active.undo.length) return;
-    const s = active.undo.pop(), c = active.canvas.getContext('2d');
-    c.clearRect(0, 0, W, H); c.drawImage(s, 0, 0); thumb(active); render();
-  };
-  $('resetBtn').onclick = () => {
+  $('resetBtn').onclick = () => {                      // put the erased pixels of the selected layer back
     if (!active) return;
-    active.undo.push(copy(active.canvas));
-    const c = active.canvas.getContext('2d'); c.clearRect(0, 0, W, H); c.drawImage(active.src, 0, 0); render(); closeSheets();
+    const L = active, old = copy(L.canvas), c = L.canvas.getContext('2d');
+    c.clearRect(0, 0, W, H); c.drawImage(L.src, 0, 0);
+    thumb(L); render(); closeSheets();
+    push(() => { const cc = L.canvas.getContext('2d'); cc.clearRect(0, 0, W, H); cc.drawImage(old, 0, 0); thumb(L); });
   };
   $('saveBtn').onclick = () => {
-    const out = mk(W, H); draw(out.getContext('2d'));
+    const out = mk(W, H); const was = tmode; tmode = false; draw(out.getContext('2d')); tmode = was;
     out.toBlob(async b => {
       const file = new File([b], 'result.png', { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -341,19 +601,8 @@
     const f = fileInput.files[0]; if (!f) return;
     const l = pending; pending = null;
     await loadInto(f, l);
-    if (!l && layers.length === 1) { openSheetHint(); } else if (!l) { closeSheets(); }
+    if (!l && layers.length >= 2) closeSheets();
   };
-  function openSheetHint() { /* after the original, ask for the second image on the empty-looking stage */
-    $('empty').style.display = 'flex'; $('emptyMsg').textContent = 'Now add the new image (the one with the change)';
-    $('pickBtn').textContent = 'Choose new image';
-    $('pickBtn').onclick = () => { pending = null; fileInput.value = ''; fileInput.click(); };
-    const skip = $('skipBtn') || Object.assign(document.createElement('button'), { id: 'skipBtn', className: 'big light', textContent: 'Skip for now' });
-    skip.onclick = () => { $('empty').style.display = 'none'; };
-    $('empty').append(skip);
-  }
-  // when the second image arrives the empty screen must go away
-  const origRefresh = refresh;
-  refresh = function () { origRefresh(); if (layers.length >= 2) { $('empty').style.display = 'none'; const s = $('skipBtn'); if (s) s.remove(); } };
 
   vals(); refresh();
 })();
