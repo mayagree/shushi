@@ -110,6 +110,7 @@
     <button id="modeBtn"><svg id="modeIcon" viewBox="0 0 24 24"></svg><span id="modeLabel">Erase</span></button>
     <button id="sizeBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Size</button>
     <button id="undoBtn"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>Undo</button>
+    <button id="redoBtn"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>Redo</button>
     <button id="saveBtn"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Save</button>
   </div>
 
@@ -144,6 +145,7 @@
   <h3>Brush</h3>
   <label class="sl">Size <span id="sizeV"></span><input id="size" type="range" min="6" max="200" value="50"></label>
   <label class="sl">Soft edge <span id="softV"></span><input id="soft" type="range" min="0" max="100" value="70"></label>
+  <button class="big light" id="invBtn" style="margin-bottom:8px">Invert: keep only the erased area</button>
   <button class="big light" id="resetBtn">Reset erasing on this layer</button>
 </div>
 
@@ -165,11 +167,32 @@
   const top = () => layers.length > 1 ? layers[layers.length - 1] : null;
 
   /* ---------- history ---------- */
-  function push(undoFn) { hist.push(undoFn); if (hist.length > HIST_MAX) hist.shift(); updateBar(); }
+  // every history item is a function that applies its change and returns the function that reverses it
+  const redoStack = [];
+  function push(undoFn) { hist.push(undoFn); redoStack.length = 0; if (hist.length > HIST_MAX) hist.shift(); updateBar(); }
   function undo() {
     const fn = hist.pop(); if (!fn) return;
-    fn(); refresh();
+    redoStack.push(fn()); refresh();
   }
+  function redo() {
+    const fn = redoStack.pop(); if (!fn) return;
+    hist.push(fn()); refresh();
+  }
+  const swapSnap = b => () => { const cur = snap(); restore(b); return swapSnap(cur); };
+  const swapT = (L, b) => () => { const cur = { ...L.t }; L.t = b; return swapT(L, cur); };
+  const swapPixels = (L, old) => () => {
+    const c = L.canvas.getContext('2d'), cur = copy(L.canvas);
+    c.clearRect(0, 0, W, H); c.drawImage(old, 0, 0); thumb(L); return swapPixels(L, cur);
+  };
+  const swapTiles = (L, tiles) => () => {
+    const c = L.canvas.getContext('2d'), cur = new Map();
+    tiles.forEach((t, key) => {
+      const n = mk(t.c.width, t.c.height); n.getContext('2d').drawImage(L.canvas, t.sx, t.sy, n.width, n.height, 0, 0, n.width, n.height);
+      cur.set(key, { sx: t.sx, sy: t.sy, c: n });
+      c.clearRect(t.sx, t.sy, n.width, n.height); c.drawImage(t.c, t.sx, t.sy);
+    });
+    thumb(L); return swapTiles(L, cur);
+  };
   function snap() {
     return { layers: layers.slice(), active, W, H,
       st: layers.map(l => ({ l, name: l.name, canvas: l.canvas, src: l.src, opacity: l.opacity, visible: l.visible, t: { ...l.t } })) };
@@ -180,7 +203,7 @@
     s.st.forEach(o => Object.assign(o.l, { name: o.name, canvas: o.canvas, src: o.src, opacity: o.opacity, visible: o.visible, t: { ...o.t } }));
   }
   function structural(mutate) {            // run a change and remember how to go back
-    const before = snap(); mutate(); push(() => restore(before));
+    const before = snap(); mutate(); push(swapSnap(before));
   }
 
   /* ---------- loading ---------- */
@@ -325,14 +348,14 @@
     $('opSub').textContent = t ? (t.opacity >= 1 ? 'Full' : (t.opacity > 0 ? 'See through' : 'Hidden')) : 'Add 2nd image';
     const has = layers.length > 0;
     ['modeBtn', 'sizeBtn', 'saveBtn'].forEach(id => $(id).disabled = !has);
-    $('undoBtn').disabled = !hist.length;
+    $('undoBtn').disabled = !hist.length; $('redoBtn').disabled = !redoStack.length;
     $('modeIcon').innerHTML = mode === 'erase'
       ? '<path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21H7Z"/><path d="M8 11l7 7"/>'
       : '<path d="M20 4a3 3 0 0 0-4 0L8 12l4 4 8-8a3 3 0 0 0 0-4Z"/><path d="M8 12c-3 0-4 2-4 4 0 2-1 3-2 4 4 1 8 0 10-4"/>';
     $('modeLabel').textContent = mode === 'erase' ? 'Erase' : 'Brush';
   }
   $('modeBtn').onclick = () => { mode = mode === 'erase' ? 'restore' : 'erase'; updateBar(); };
-  $('undoBtn').onclick = undo;
+  $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
 
   // opacity button: tap = cycle 100 / 50 / 0, hold = peek at the original while pressed
   (() => {
@@ -511,7 +534,7 @@
       if (ptrs.size) baseline();
       else if (gBefore) {
         const t = gBefore.layer.t, b = gBefore.t;
-        if (t.x !== b.x || t.y !== b.y || t.s !== b.s || t.r !== b.r) { const L = gBefore.layer; push(() => { L.t = b; }); }
+        if (t.x !== b.x || t.y !== b.y || t.s !== b.s || t.r !== b.r) { const L = gBefore.layer; push(swapT(L, b)); }
         gBefore = null; g = null;
       }
       return;
@@ -521,11 +544,7 @@
     const s = stroke; stroke = null;
     if (s && s.tiles.size) {
       thumb(s.layer);
-      push(() => {
-        const c = s.layer.canvas.getContext('2d');
-        s.tiles.forEach(t => { c.clearRect(t.sx, t.sy, t.c.width, t.c.height); c.drawImage(t.c, t.sx, t.sy); });
-        thumb(s.layer);
-      });
+      push(swapTiles(s.layer, s.tiles));
     }
   }
   view.addEventListener('pointerup', pointerEnd);
@@ -552,7 +571,7 @@
     const L = mover; if (!L) return;
     const b = { ...L.t };
     if (b.x === 0 && b.y === 0 && b.s === 1 && b.r === 0) return;
-    L.t = ident(); push(() => { L.t = b; });
+    L.t = ident(); push(swapT(L, b));
     syncScale(); render();
   };
   const setters = {
@@ -571,7 +590,7 @@
       if (!sBefore) return;
       const { layer, t: b } = sBefore; sBefore = null;
       const t = layer.t;
-      if (t.x !== b.x || t.y !== b.y || t.s !== b.s || t.r !== b.r) push(() => { layer.t = b; });
+      if (t.x !== b.x || t.y !== b.y || t.s !== b.s || t.r !== b.r) push(swapT(layer, b));
     });
   });
 
@@ -581,7 +600,16 @@
     const L = active, old = copy(L.canvas), c = L.canvas.getContext('2d');
     c.clearRect(0, 0, W, H); c.drawImage(L.src, 0, 0);
     thumb(L); render(); closeSheets();
-    push(() => { const cc = L.canvas.getContext('2d'); cc.clearRect(0, 0, W, H); cc.drawImage(old, 0, 0); thumb(L); });
+    push(swapPixels(L, old));
+  };
+  $('invBtn').onclick = () => {                        // only the erased area stays; everything else is erased
+    if (!active) return;
+    const L = active, old = copy(L.canvas), c = L.canvas.getContext('2d');
+    const n = copy(L.src), nc = n.getContext('2d');
+    nc.globalCompositeOperation = 'destination-out'; nc.drawImage(old, 0, 0);
+    c.clearRect(0, 0, W, H); c.drawImage(n, 0, 0);
+    thumb(L); render(); closeSheets();
+    push(swapPixels(L, old));
   };
   $('saveBtn').onclick = () => {
     const out = mk(W, H); const was = tmode; tmode = false; draw(out.getContext('2d')); tmode = was;
