@@ -107,6 +107,8 @@
   .ib:disabled { opacity:.35; }
   .ib.red { color:#c0392b; }
   .addrow { margin-top:6px; }
+  #swapBtn, #addBtn { border-radius:999px; height:46px; }
+  #addBtn { max-width:none; padding:0; font-size:14px; }
   label.sl { display:block; margin-bottom:14px; }
   label.sl span { float:right; color:var(--mute); }
   input[type=range] { width:100%; accent-color:var(--ink); height:32px; }
@@ -392,7 +394,7 @@
     const t = top();
     $('opBtn').disabled = !t;
     $('opLabel').textContent = t ? Math.round(t.opacity * 100) + '%' : '100%';
-    $('opSub').textContent = t ? (t.opacity >= 1 ? 'Full' : (t.opacity > 0 ? 'See through' : 'Hidden')) : 'Add 2nd image';
+    $('opSub').textContent = 'Opacity';
     const has = layers.length > 0;
     ['eraseBtn', 'brushBtn', 'sizeBtn', 'saveBtn', 'editBtn'].forEach(id => $(id).disabled = !has);
     $('undoBtn').disabled = !hist.length; $('redoBtn').disabled = !redoStack.length;
