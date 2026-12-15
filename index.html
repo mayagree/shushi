@@ -126,7 +126,7 @@
     <div id="preview"></div>
     <div id="tHint">Drag to move · pinch to resize and twist</div>
     <div class="empty" id="empty">
-      <div><h1>Compare two images</h1><p id="emptyMsg">Pick the original, then the new image (you can select both at once)</p></div>
+      <div><h1>Compare two images</h1><p id="emptyMsg">Pick the original, then the new image</p></div>
       <button class="big" id="pickBtn">Choose original</button>
       <button class="big light" id="skipBtn" style="display:none">Skip for now</button>
     </div>
@@ -444,7 +444,7 @@
     if (n >= 2) skipSecond = false;
     const showFirst = n === 0, showSecond = n === 1 && !skipSecond;
     $('empty').style.display = (showFirst || showSecond) ? 'flex' : 'none';
-    $('emptyMsg').textContent = showFirst ? 'Pick the original, then the new image (you can select both at once)' : 'Now add the new image (the one with the change)';
+    $('emptyMsg').textContent = showFirst ? 'Pick the original, then the new image' : 'Now add the new image (the one with the change)';
     $('pickBtn').textContent = showFirst ? 'Choose images' : 'Choose new image';
     $('skipBtn').style.display = showSecond ? '' : 'none';
   }
