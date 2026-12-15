@@ -142,7 +142,8 @@
   <div class="bar" id="bar">
     <button id="layersBtn"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>Layers</button>
     <button id="opBtn"><span class="pct" id="opLabel">50%</span><span id="opSub">New image</span></button>
-    <button id="modeBtn"><svg id="modeIcon" viewBox="0 0 24 24"></svg><span id="modeLabel">Erase</span></button>
+    <button id="eraseBtn"><svg viewBox="0 0 24 24"><path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21H7Z"/><path d="M8 11l7 7"/></svg>Erase</button>
+    <button id="brushBtn"><svg viewBox="0 0 24 24"><path d="M20 4a3 3 0 0 0-4 0L8 12l4 4 8-8a3 3 0 0 0 0-4Z"/><path d="M8 12c-3 0-4 2-4 4 0 2-1 3-2 4 4 1 8 0 10-4"/></svg>Brush</button>
     <button id="sizeBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Size</button>
     <button id="editBtn"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Edit</button>
   </div>
@@ -199,7 +200,7 @@
   const view = $('view'), vctx = view.getContext('2d');
   const stage = $('stage'), cursorEl = $('cursor'), fileInput = $('fileInput'), app = $('app');
 
-  let W = 0, H = 0, layers = [], active = null, mode = 'erase', lastTool = 'erase', nextId = 1, pending = null;
+  let W = 0, H = 0, layers = [], active = null, mode = 'erase', nextId = 1, pending = null;
   let peek = false, tmode = false, skipSecond = false, mover = null;
   const hist = [];                                  // every edit, newest last; each item is an undo function
   const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -400,29 +401,18 @@
     $('opLabel').textContent = t ? Math.round(t.opacity * 100) + '%' : '100%';
     $('opSub').textContent = 'Opacity';
     const has = layers.length > 0;
-    ['modeBtn', 'sizeBtn', 'saveBtn', 'editBtn'].forEach(id => $(id).disabled = !has);
+    ['eraseBtn', 'brushBtn', 'sizeBtn', 'saveBtn', 'editBtn'].forEach(id => $(id).disabled = !has);
     $('undoBtn').disabled = !hist.length; $('redoBtn').disabled = !redoStack.length;
-    const shown = mode || lastTool;
-    $('modeIcon').innerHTML = shown === 'erase' ? '<path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21H7Z"/><path d="M8 11l7 7"/>' : '<path d="M20 4a3 3 0 0 0-4 0L8 12l4 4 8-8a3 3 0 0 0 0-4Z"/><path d="M8 12c-3 0-4 2-4 4 0 2-1 3-2 4 4 1 8 0 10-4"/>';
-    $('modeLabel').textContent = shown === 'erase' ? 'Erase' : 'Brush';
-    $('modeBtn').classList.toggle('on', !!mode);
+    $('eraseBtn').classList.toggle('on', mode === 'erase'); $('brushBtn').classList.toggle('on', mode === 'restore');
   }
-  // one tool button: tap = switch between erase / brush (or pick the last one again), long-press = no tool (drag / pinch the canvas)
-  (() => {
-    const b = $('modeBtn'); let timer = 0, long = false;
-    b.addEventListener('pointerdown', () => {
-      long = false; clearTimeout(timer);
-      timer = setTimeout(() => { long = true; mode = null; drawing = false; cursorEl.style.display = 'none'; updateBar(); }, 400);
-    });
-    b.addEventListener('pointerup', () => {
-      clearTimeout(timer); if (long) return;
-      mode = !mode ? lastTool : (mode === 'erase' ? 'restore' : 'erase'); lastTool = mode; updateBar();
-    });
-    b.addEventListener('pointerleave', () => clearTimeout(timer));
-    b.addEventListener('pointercancel', () => clearTimeout(timer));
-    b.addEventListener('contextmenu', e => e.preventDefault());
-    b.style.userSelect = b.style.webkitUserSelect = 'none'; b.style.webkitTouchCallout = 'none';
-  })();
+  // two tools: tap selects, tap the selected one again to switch it off (then the canvas can be dragged / pinched)
+  [['eraseBtn', 'erase'], ['brushBtn', 'restore']].forEach(([id, m]) => {
+    $(id).onclick = () => {
+      mode = mode === m ? null : m;
+      if (!mode) { drawing = false; cursorEl.style.display = 'none'; }
+      updateBar();
+    };
+  });
   $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
 
   // opacity button: tap = cycle 100 / 50 / 0, hold = peek at the original while pressed
