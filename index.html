@@ -137,8 +137,7 @@
   <div class="bar" id="bar">
     <button id="layersBtn"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>Layers</button>
     <button id="opBtn"><span class="pct" id="opLabel">50%</span><span id="opSub">New image</span></button>
-    <button id="eraseBtn"><svg viewBox="0 0 24 24"><path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21H7Z"/><path d="M8 11l7 7"/></svg>Erase</button>
-    <button id="brushBtn"><svg viewBox="0 0 24 24"><path d="M20 4a3 3 0 0 0-4 0L8 12l4 4 8-8a3 3 0 0 0 0-4Z"/><path d="M8 12c-3 0-4 2-4 4 0 2-1 3-2 4 4 1 8 0 10-4"/></svg>Brush</button>
+    <button id="modeBtn"><svg id="modeIcon" viewBox="0 0 24 24"></svg><span id="modeLabel">Erase</span></button>
     <button id="sizeBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Size</button>
     <button id="editBtn"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Edit</button>
   </div>
@@ -195,7 +194,7 @@
   const view = $('view'), vctx = view.getContext('2d');
   const stage = $('stage'), cursorEl = $('cursor'), fileInput = $('fileInput'), app = $('app');
 
-  let W = 0, H = 0, layers = [], active = null, mode = 'erase', nextId = 1, pending = null;
+  let W = 0, H = 0, layers = [], active = null, mode = 'erase', lastTool = 'erase', nextId = 1, pending = null;
   let peek = false, tmode = false, skipSecond = false, mover = null;
   const hist = [];                                  // every edit, newest last; each item is an undo function
   const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -396,27 +395,29 @@
     $('opLabel').textContent = t ? Math.round(t.opacity * 100) + '%' : '100%';
     $('opSub').textContent = 'Opacity';
     const has = layers.length > 0;
-    ['eraseBtn', 'brushBtn', 'sizeBtn', 'saveBtn', 'editBtn'].forEach(id => $(id).disabled = !has);
+    ['modeBtn', 'sizeBtn', 'saveBtn', 'editBtn'].forEach(id => $(id).disabled = !has);
     $('undoBtn').disabled = !hist.length; $('redoBtn').disabled = !redoStack.length;
-    $('eraseBtn').classList.toggle('on', mode === 'erase'); $('brushBtn').classList.toggle('on', mode === 'restore');
+    const shown = mode || lastTool;
+    $('modeIcon').innerHTML = shown === 'erase' ? '<path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21H7Z"/><path d="M8 11l7 7"/>' : '<path d="M20 4a3 3 0 0 0-4 0L8 12l4 4 8-8a3 3 0 0 0 0-4Z"/><path d="M8 12c-3 0-4 2-4 4 0 2-1 3-2 4 4 1 8 0 10-4"/>';
+    $('modeLabel').textContent = shown === 'erase' ? 'Erase' : 'Brush';
+    $('modeBtn').classList.toggle('on', !!mode);
   }
-  // tools: tap selects (switching is just tapping the other one), long-press on the selected one switches the tool off
-  function toolBtn(id, m) {
-    const b = $(id); let timer = 0, long = false;
-    b.addEventListener('pointerdown', () => { long = false; clearTimeout(timer); timer = setTimeout(() => { long = true; }, 400); });
-    const end = cancel => {
-      clearTimeout(timer); if (cancel) return;
-      mode = (long && mode === m) ? null : m;
-      if (!mode) { drawing = false; cursorEl.style.display = 'none'; }
-      updateBar();
-    };
-    b.addEventListener('pointerup', () => end(false));
-    b.addEventListener('pointerleave', () => { clearTimeout(timer); });
-    b.addEventListener('pointercancel', () => { clearTimeout(timer); });
+  // one tool button: tap = switch between erase / brush (or pick the last one again), long-press = no tool (drag / pinch the canvas)
+  (() => {
+    const b = $('modeBtn'); let timer = 0, long = false;
+    b.addEventListener('pointerdown', () => {
+      long = false; clearTimeout(timer);
+      timer = setTimeout(() => { long = true; mode = null; drawing = false; cursorEl.style.display = 'none'; updateBar(); }, 400);
+    });
+    b.addEventListener('pointerup', () => {
+      clearTimeout(timer); if (long) return;
+      mode = !mode ? lastTool : (mode === 'erase' ? 'restore' : 'erase'); lastTool = mode; updateBar();
+    });
+    b.addEventListener('pointerleave', () => clearTimeout(timer));
+    b.addEventListener('pointercancel', () => clearTimeout(timer));
     b.addEventListener('contextmenu', e => e.preventDefault());
     b.style.userSelect = b.style.webkitUserSelect = 'none'; b.style.webkitTouchCallout = 'none';
-  }
-  toolBtn('eraseBtn', 'erase'); toolBtn('brushBtn', 'restore');
+  })();
   $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
 
   // opacity button: tap = cycle 100 / 50 / 0, hold = peek at the original while pressed
@@ -533,6 +534,24 @@
   };
   const moveCur = e => { cursorEl.style.left = e.clientX + 'px'; cursorEl.style.top = e.clientY + 'px'; };
 
+  /* ---------- view zoom / pan (only when no tool is selected) ---------- */
+  const vz = { x: 0, y: 0, s: 1 }; let vb = null;
+  function applyVz() { view.style.transform = `translate(-50%,-50%) translate(${vz.x}px,${vz.y}px) scale(${vz.s})`; }
+  function vBase() { vb = { x: vz.x, y: vz.y, s: vz.s, pts: [...ptrs.values()].map(p => ({ ...p })) }; }
+  function vMove() {
+    const pts = [...ptrs.values()], r = stage.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    if (pts.length === 1 || vb.pts.length < 2) { vz.x = vb.x + pts[0].x - vb.pts[0].x; vz.y = vb.y + pts[0].y - vb.pts[0].y; }
+    else {
+      const d0 = Math.hypot(vb.pts[0].x - vb.pts[1].x, vb.pts[0].y - vb.pts[1].y) || 1, d1 = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const s = Math.min(10, Math.max(0.5, vb.s * d1 / d0));
+      const m0x = (vb.pts[0].x + vb.pts[1].x) / 2 - cx, m0y = (vb.pts[0].y + vb.pts[1].y) / 2 - cy;
+      const m1x = (pts[0].x + pts[1].x) / 2 - cx, m1y = (pts[0].y + pts[1].y) / 2 - cy;
+      const ux = (m0x - vb.x) / vb.s, uy = (m0y - vb.y) / vb.s;
+      vz.s = s; vz.x = m1x - ux * s; vz.y = m1y - uy * s;
+    }
+    applyVz();
+  }
+
   /* ---------- pointer handling: brush or move/resize ---------- */
   const ptrs = new Map();
   let drawing = false, last = null, stroke = null;      // brush state
@@ -564,24 +583,26 @@
     syncScale(); render();
   }
 
-  view.addEventListener('pointerdown', e => {
+  stage.addEventListener('pointerdown', e => {
     if (!layers.length) return;
-    view.setPointerCapture(e.pointerId);
+    stage.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (tmode) {
       const T = mover.t;
       if (ptrs.size === 1) gBefore = { layer: mover, t: { ...T } };
       baseline(); return;
     }
-    if (!active || !mode || ptrs.size > 1) return;
+    if (!mode) { vBase(); return; }                  // no tool: the canvas itself can be dragged / pinched
+    if (!active || ptrs.size > 1) return;
     drawing = true; cursorEl.style.display = 'block'; moveCur(e);
     stroke = { layer: active, tiles: new Map() };
     last = toLayer(active, e.clientX, e.clientY);
     stamp(active, last.x, last.y, stroke); render();
   });
-  view.addEventListener('pointermove', e => {
+  stage.addEventListener('pointermove', e => {
     if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (tmode) { if (g && ptrs.size) xfMove(); return; }
+    if (!mode) { if (vb && ptrs.has(e.pointerId)) vMove(); return; }
     moveCur(e);
     if (!drawing) return;
     const p = toLayer(active, e.clientX, e.clientY), step = Math.max(1, size.value / 2 * k() / active.t.s * .2);
@@ -592,6 +613,7 @@
   });
   function pointerEnd(e) {
     ptrs.delete(e.pointerId);
+    if (!tmode && !mode) { if (ptrs.size) vBase(); else { vb = null; if (vz.s <= 1.001) { vz.x = vz.y = 0; vz.s = 1; applyVz(); } } return; }
     if (tmode) {
       if (ptrs.size) baseline();
       else if (gBefore) {
@@ -609,10 +631,10 @@
       push(swapTiles(s.layer, s.tiles));
     }
   }
-  view.addEventListener('pointerup', pointerEnd);
-  view.addEventListener('pointercancel', pointerEnd);
-  view.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !tmode && mode) { cursorEl.style.display = 'block'; moveCur(e); } });
-  view.addEventListener('pointerleave', () => { if (!drawing) cursorEl.style.display = 'none'; });
+  stage.addEventListener('pointerup', pointerEnd);
+  stage.addEventListener('pointercancel', pointerEnd);
+  stage.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !tmode && mode) { cursorEl.style.display = 'block'; moveCur(e); } });
+  stage.addEventListener('pointerleave', () => { if (!drawing) cursorEl.style.display = 'none'; });
 
   /* ---------- move & resize mode ---------- */
   function syncScale() {
