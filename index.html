@@ -61,6 +61,7 @@
   .bar { display:flex; min-height:72px; border-top:1px solid var(--line); background:#fff; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); }
   .bar button { flex:1; border:0; background:none; color:var(--ink); font:inherit; font-size:11px; display:flex; flex-direction:column; align-items:center; gap:3px; padding:6px 0; }
   .bar button:disabled { opacity:.3; }
+  .bar button.on { background:var(--soft); border-radius:12px; }
   .bar button:active:not(:disabled) { background:var(--soft); border-radius:12px; }
   .bar svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
   .bar .pct { height:24px; display:flex; align-items:center; font-size:15px; font-weight:700; }
@@ -134,7 +135,8 @@
   <div class="bar" id="bar">
     <button id="layersBtn"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>Layers</button>
     <button id="opBtn"><span class="pct" id="opLabel">50%</span><span id="opSub">New image</span></button>
-    <button id="modeBtn"><svg id="modeIcon" viewBox="0 0 24 24"></svg><span id="modeLabel">Erase</span></button>
+    <button id="eraseBtn"><svg viewBox="0 0 24 24"><path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21H7Z"/><path d="M8 11l7 7"/></svg>Erase</button>
+    <button id="brushBtn"><svg viewBox="0 0 24 24"><path d="M20 4a3 3 0 0 0-4 0L8 12l4 4 8-8a3 3 0 0 0 0-4Z"/><path d="M8 12c-3 0-4 2-4 4 0 2-1 3-2 4 4 1 8 0 10-4"/></svg>Brush</button>
     <button id="sizeBtn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Size</button>
     <button id="editBtn"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Edit</button>
   </div>
@@ -170,8 +172,10 @@
   <h3>Brush</h3>
   <label class="sl">Size <span id="sizeV"></span><input id="size" type="range" min="6" max="200" value="50"></label>
   <label class="sl">Soft edge <span id="softV"></span><input id="soft" type="range" min="0" max="100" value="70"></label>
-  <button class="big light" id="invBtn" style="margin-bottom:8px">Invert: keep only the erased area</button>
-  <button class="big light" id="resetBtn">Reset erasing on this layer</button>
+  <div class="tools">
+    <button class="tool" id="invBtn" style="flex:none;width:56px" aria-label="Invert: keep only the erased area" title="Invert: keep only the erased area"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="12" cy="12" r="5"/><path d="M7 17 17 7"/><path d="M8.46 15.54A5 5 0 0 0 15.54 8.46Z" fill="currentColor"/></svg></button>
+    <button class="tool" id="resetBtn"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reset strokes</button>
+  </div>
 </div>
 
 <div class="sheet" id="editSheet">
@@ -390,14 +394,27 @@
     $('opLabel').textContent = t ? Math.round(t.opacity * 100) + '%' : '100%';
     $('opSub').textContent = t ? (t.opacity >= 1 ? 'Full' : (t.opacity > 0 ? 'See through' : 'Hidden')) : 'Add 2nd image';
     const has = layers.length > 0;
-    ['modeBtn', 'sizeBtn', 'saveBtn', 'editBtn'].forEach(id => $(id).disabled = !has);
+    ['eraseBtn', 'brushBtn', 'sizeBtn', 'saveBtn', 'editBtn'].forEach(id => $(id).disabled = !has);
     $('undoBtn').disabled = !hist.length; $('redoBtn').disabled = !redoStack.length;
-    $('modeIcon').innerHTML = mode === 'erase'
-      ? '<path d="m7 21-4-4a2 2 0 0 1 0-3L14 3a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L11 21H7Z"/><path d="M8 11l7 7"/>'
-      : '<path d="M20 4a3 3 0 0 0-4 0L8 12l4 4 8-8a3 3 0 0 0 0-4Z"/><path d="M8 12c-3 0-4 2-4 4 0 2-1 3-2 4 4 1 8 0 10-4"/>';
-    $('modeLabel').textContent = mode === 'erase' ? 'Erase' : 'Brush';
+    $('eraseBtn').classList.toggle('on', mode === 'erase'); $('brushBtn').classList.toggle('on', mode === 'restore');
   }
-  $('modeBtn').onclick = () => { mode = mode === 'erase' ? 'restore' : 'erase'; updateBar(); };
+  // tools: tap selects (switching is just tapping the other one), long-press on the selected one switches the tool off
+  function toolBtn(id, m) {
+    const b = $(id); let timer = 0, long = false;
+    b.addEventListener('pointerdown', () => { long = false; clearTimeout(timer); timer = setTimeout(() => { long = true; }, 400); });
+    const end = cancel => {
+      clearTimeout(timer); if (cancel) return;
+      mode = (long && mode === m) ? null : m;
+      if (!mode) { drawing = false; cursorEl.style.display = 'none'; }
+      updateBar();
+    };
+    b.addEventListener('pointerup', () => end(false));
+    b.addEventListener('pointerleave', () => { clearTimeout(timer); });
+    b.addEventListener('pointercancel', () => { clearTimeout(timer); });
+    b.addEventListener('contextmenu', e => e.preventDefault());
+    b.style.userSelect = b.style.webkitUserSelect = 'none'; b.style.webkitTouchCallout = 'none';
+  }
+  toolBtn('eraseBtn', 'erase'); toolBtn('brushBtn', 'restore');
   $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
 
   // opacity button: tap = cycle 100 / 50 / 0, hold = peek at the original while pressed
@@ -554,7 +571,7 @@
       if (ptrs.size === 1) gBefore = { layer: mover, t: { ...T } };
       baseline(); return;
     }
-    if (!active || ptrs.size > 1) return;
+    if (!active || !mode || ptrs.size > 1) return;
     drawing = true; cursorEl.style.display = 'block'; moveCur(e);
     stroke = { layer: active, tiles: new Map() };
     last = toLayer(active, e.clientX, e.clientY);
@@ -592,7 +609,7 @@
   }
   view.addEventListener('pointerup', pointerEnd);
   view.addEventListener('pointercancel', pointerEnd);
-  view.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !tmode) { cursorEl.style.display = 'block'; moveCur(e); } });
+  view.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !tmode && mode) { cursorEl.style.display = 'block'; moveCur(e); } });
   view.addEventListener('pointerleave', () => { if (!drawing) cursorEl.style.display = 'none'; });
 
   /* ---------- move & resize mode ---------- */
@@ -731,12 +748,8 @@
   };
   $('saveBtn').onclick = () => {
     const out = mk(W, H); const was = tmode; tmode = false; draw(out.getContext('2d')); tmode = was;
-    out.toBlob(async b => {
-      const file = new File([b], 'result.png', { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
-      }
-      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'result.png'; a.click();
+    out.toBlob(b => {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'shushi-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.png'; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 3000);
     }, 'image/png');
   };
