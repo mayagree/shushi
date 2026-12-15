@@ -29,6 +29,11 @@
     font:inherit; font-size:13px; font-weight:600; padding:8px 14px; box-shadow:0 2px 10px rgba(0,0,0,.18); }
   #fitBtn.show { display:flex; }
   #fitBtn svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+  #busy { position:absolute; inset:0; z-index:30; display:none; flex-direction:column; align-items:center; justify-content:center; gap:12px;
+    background:rgba(255,255,255,.82); font-size:14px; font-weight:600; }
+  #busy.show { display:flex; }
+  #busy i { width:34px; height:34px; border-radius:50%; border:3px solid #d9d9de; border-top-color:var(--ink); animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
   #tHint { position:absolute; top:10px; left:50%; transform:translateX(-50%); background:#fff; border-radius:999px; padding:6px 14px;
     font-size:12px; box-shadow:0 2px 10px rgba(0,0,0,.15); display:none; pointer-events:none; white-space:nowrap; }
   .app.tmode #tHint { display:block; }
@@ -130,6 +135,7 @@
     <canvas id="view" hidden></canvas>
     <div id="cursor"></div>
     <div id="preview"></div>
+    <div id="busy"><i></i><span id="busyMsg">Opening image…</span></div>
     <button id="fitBtn"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Fit</button>
     <div id="tHint">Drag to move · pinch to resize and twist</div>
     <div class="empty" id="empty">
@@ -848,13 +854,16 @@
   fileInput.onchange = async () => {
     const files = [...fileInput.files]; if (!files.length) return;
     const l = pending; pending = null;
+    $('busyMsg').textContent = files.length > 1 && !l ? 'Opening images…' : 'Opening image…'; $('busy').classList.add('show');
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));   // let the spinner appear first
     try {
       if (l) await loadInto(files[0], l);
       else {                                         // two picked at once: first = original, second = new image
         const n = layers.length === 0 ? Math.min(2, files.length) : 1;
         for (let i = 0; i < n; i++) await loadInto(files[i], null);
       }
-    } catch (e) { alert('Could not open this image. Try another one, or save it as a normal photo first.'); }
+    } catch (e) { $('busy').classList.remove('show'); alert('Could not open this image. Try another one, or save it as a normal photo first.'); }
+    $('busy').classList.remove('show');
     if (!l && layers.length >= 2) closeSheets();
   };
 
