@@ -191,7 +191,7 @@
   <div class="escroll" id="editList"></div>
 </div>
 
-<input type="file" id="fileInput" accept="image/*" hidden>
+<input type="file" id="fileInput" accept="image/*,.heic,.heif" hidden>
 
 <script>
 (() => {
@@ -292,8 +292,30 @@
     }
     return -1;
   }
+  // HEIC / HEIF (iPhone photos): Safari reads them itself; other browsers get a small converter, loaded only when needed
+  let heicLib = null;
+  async function isHeic(file) {
+    if (/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name)) return true;
+    const h = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    return h[4] === 0x66 && h[5] === 0x74 && h[6] === 0x79 && h[7] === 0x70 && /^(heic|heix|hevc|heim|heis|mif1|msf1)$/.test(String.fromCharCode(h[8], h[9], h[10], h[11]));
+  }
+  function loadHeic() {
+    if (!heicLib) heicLib = new Promise((ok, no) => {
+      const sc = document.createElement('script'); sc.src = 'heic2any.min.js';
+      sc.onload = () => ok(window.heic2any); sc.onerror = () => { heicLib = null; no(new Error('heic lib')); };
+      document.head.append(sc);
+    });
+    return heicLib;
+  }
   async function decode(file) {
     try { return await createImageBitmap(file); } catch (e) {}
+    try {
+      if (await isHeic(file)) {                      // lossless PNG, so nothing is lost on the way in
+        const conv = await loadHeic();
+        let out = await conv({ blob: file, toType: 'image/png' }); if (Array.isArray(out)) out = out[0];
+        return await createImageBitmap(out);
+      }
+    } catch (e) {}
     try {                                            // strip an attached video, then try again
       const u = new Uint8Array(await file.arrayBuffer());
       let end = jpegEnd(u);
