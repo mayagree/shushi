@@ -274,8 +274,51 @@
     W = nw; H = nh; view.width = W; view.height = H;
     layers.forEach(l => buildFx(l, true));
   }
+  // Motion / live photos: a JPEG with a video glued on the end. Keep only the still picture.
+  function jpegEnd(u) {
+    if (u[0] !== 0xFF || u[1] !== 0xD8) return -1;
+    let i = 2;
+    while (i + 3 < u.length) {
+      if (u[i] !== 0xFF) { i++; continue; }
+      const m = u[i + 1];
+      if (m === 0xFF) { i++; continue; }
+      if (m === 0xD9) return i + 2;
+      if (m === 0x00 || (m >= 0xD0 && m <= 0xD7) || m === 0x01) { i += 2; continue; }
+      const len = (u[i + 2] << 8) | u[i + 3];
+      i += 2 + len;
+      if (m === 0xDA) {                              // picture data follows: runs until the next real marker
+        while (i + 1 < u.length && !(u[i] === 0xFF && u[i + 1] !== 0x00 && !(u[i + 1] >= 0xD0 && u[i + 1] <= 0xD7))) i++;
+      }
+    }
+    return -1;
+  }
+  async function decode(file) {
+    try { return await createImageBitmap(file); } catch (e) {}
+    try {                                            // strip an attached video, then try again
+      const u = new Uint8Array(await file.arrayBuffer());
+      let end = jpegEnd(u);
+      if (end < 0 || end >= u.length) {              // fall back to the start of an embedded mp4 ("ftyp")
+        end = -1;
+        for (let i = 8; i + 4 < u.length; i++) if (u[i] === 0x66 && u[i + 1] === 0x74 && u[i + 2] === 0x79 && u[i + 3] === 0x70) { end = i - 4; break; }
+      }
+      if (end > 0 && end < u.length) return await createImageBitmap(new Blob([u.subarray(0, end)], { type: 'image/jpeg' }));
+    } catch (e) {}
+    try {                                            // let the browser's own image decoder try
+      const url = URL.createObjectURL(file), img = new Image();
+      img.src = url; await img.decode(); URL.revokeObjectURL(url);
+      return await createImageBitmap(img);
+    } catch (e) {}
+    if ((file.type || '').startsWith('video/')) {    // a plain video: use its first frame
+      const url = URL.createObjectURL(file), v = document.createElement('video');
+      v.muted = true; v.playsInline = true; v.src = url;
+      await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = no; });
+      const c = mk(v.videoWidth, v.videoHeight); c.getContext('2d').drawImage(v, 0, 0);
+      URL.revokeObjectURL(url); return await createImageBitmap(c);
+    }
+    throw new Error('decode');
+  }
   async function loadInto(file, layer) {
-    const bmp = await createImageBitmap(file);
+    const bmp = await decode(file);
     structural(() => {
       const n = nativeSize(bmp);
       if (!layers.length || (layer && layers.length === 1)) { W = n.w; H = n.h; view.width = W; view.height = H; }
@@ -783,11 +826,13 @@
   fileInput.onchange = async () => {
     const files = [...fileInput.files]; if (!files.length) return;
     const l = pending; pending = null;
-    if (l) await loadInto(files[0], l);
-    else {                                           // two picked at once: first = original, second = new image
-      const n = layers.length === 0 ? Math.min(2, files.length) : 1;
-      for (let i = 0; i < n; i++) await loadInto(files[i], null);
-    }
+    try {
+      if (l) await loadInto(files[0], l);
+      else {                                         // two picked at once: first = original, second = new image
+        const n = layers.length === 0 ? Math.min(2, files.length) : 1;
+        for (let i = 0; i < n; i++) await loadInto(files[i], null);
+      }
+    } catch (e) { alert('Could not open this image. Try another one, or save it as a normal photo first.'); }
     if (!l && layers.length >= 2) closeSheets();
   };
 
